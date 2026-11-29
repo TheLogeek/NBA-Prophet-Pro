@@ -272,6 +272,48 @@ def test_repair_recovers_games_from_stored_urls_only(
     assert len(pd.read_csv(settings.injury_history_file)) == len(saved)
 
 
+def test_repair_skips_dates_that_still_have_unrecoverable_games(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    settings = replace(SETTINGS, cache_dir=tmp_path)
+    monkeypatch.setattr(injuries, "_pdf_text", lambda _: GROUPED_TIME_REPORT)
+    calls: list[str] = []
+
+    def fetcher(url: str, cfg: object) -> bytes:
+        calls.append(url)
+        return b"real-pdf-bytes"
+
+    state = {
+        "2022-01-01": {
+            "status": "completed", "mapped_games": 0, "missing_games": 1,
+            "report_urls": ["https://example.test/one.pdf"],
+            "mapped_game_ids": [], "missing_game_ids": ["401360358"],
+        }
+    }
+    injuries.save_backfill_state(state, settings)
+    history = pd.DataFrame([{
+        "date": "2022-01-01", "home_team": "Milwaukee Bucks",
+        "away_team": "New Orleans Pelicans", "espn_id": "401360358",
+    }])
+    # Report lists no NOP@MIL matchup, so the game is genuinely unrecoverable.
+    empty_text = GROUPED_TIME_REPORT.replace("NOP@MIL", "XXX@YYY")
+    monkeypatch.setattr(injuries, "_pdf_text", lambda _: empty_text)
+
+    first = injuries.repair_injury_gaps(
+        date(2022, 1, 1), date(2022, 1, 1), history, settings, fetcher=fetcher
+    )
+    assert first["recovered_games"] == 0
+    assert first["remaining_dates"] == 0
+    assert "All gap dates in this range are finished" in first["message"]
+
+    second = injuries.repair_injury_gaps(
+        date(2022, 1, 1), date(2022, 1, 1), history, settings, fetcher=fetcher
+    )
+    assert second["dates_run"] == 0
+    assert len(calls) == 1  # not re-fetched
+    assert "All gap dates in this range are finished" in second["message"]
+
+
 def test_resume_skips_completed_dates_without_refetching_or_duplicates(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

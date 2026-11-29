@@ -637,13 +637,16 @@ def repair_injury_gaps(
     settings: Settings = SETTINGS,
     progress: Progress | None = None,
     max_dates: int | None = None,
+    retry_repaired: bool = False,
     fetcher: Callable[[str, Settings], bytes | None] | None = None,
 ) -> dict[str, Any]:
     """Recover games the old tip-time parser skipped, using stored PDF URLs.
 
     Only dates recorded with ``missing_games`` are revisited, and only the
     exact URLs already saved in the state file are fetched — one request per
-    stored report instead of scanning every candidate filename again.
+    stored report instead of scanning every candidate filename again. A date
+    is attempted once and marked ``repaired_at``; even if some games remain
+    unrecoverable it is never re-fetched unless ``retry_repaired`` is set.
     """
     if end < start:
         raise ValueError("End date must be on or after start date")
@@ -667,10 +670,12 @@ def repair_injury_gaps(
     targets = []
     for day in sorted(by_day):
         entry = state.get(day.isoformat())
-        if isinstance(entry, dict) and int(entry.get("missing_games", 0) or 0) > 0:
-            targets.append(day)
+        if not isinstance(entry, dict) or int(entry.get("missing_games", 0) or 0) <= 0:
+            continue
+        if not retry_repaired and entry.get("repaired_at"):
+            continue
+        targets.append(day)
     run_days = targets[:max_dates] if max_dates else targets
-    remaining = len(targets) - len(run_days)
 
     if path.exists():
         backup = path.with_name(
@@ -750,17 +755,27 @@ def repair_injury_gaps(
         entry["repaired_at"] = datetime.now(timezone.utc).isoformat()
         save_backfill_state(state, settings)
 
+    # Count what is actually left in the saved state, after this run's updates.
+    remaining = sum(
+        1
+        for day in targets
+        if int(state.get(day.isoformat(), {}).get("missing_games", 0) or 0) > 0
+        and not state.get(day.isoformat(), {}).get("repaired_at")
+    )
+    skipped = len(targets) - len(run_days)
     message = (
         f"Recovered {recovered_games} game(s) from {len(run_days)} date(s) with gaps; "
         f"added {added} audited row(s). {failed_dates} date(s) could not be re-read."
     )
-    if remaining:
-        message += f" {remaining} date(s) still pending — click Repair gaps again."
+    if remaining or skipped:
+        message += (
+            f" {remaining + skipped} date(s) still pending — click Repair gaps again."
+        )
     else:
         message += " All gap dates in this range are finished."
     return {
         "dates_run": len(run_days),
-        "remaining_dates": remaining,
+        "remaining_dates": remaining + skipped,
         "recovered_games": recovered_games,
         "rows_added": added,
         "failed_dates": failed_dates,

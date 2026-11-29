@@ -530,6 +530,9 @@ def _data_page(service: AppService) -> None:
             "Dates per repair click", min_value=1, max_value=1000,
             value=200, step=50, key="injury_repair_max_dates",
         )
+        retry_repaired = st.checkbox(
+            "Retry already-repaired dates", key="injury_repair_retry",
+        )
         if st.button("Repair injury gaps", width="stretch"):
             repair_box = st.empty()
 
@@ -543,6 +546,7 @@ def _data_page(service: AppService) -> None:
                     injury_end,
                     progress=repair_progress,
                     max_dates=int(repair_dates),
+                    retry_repaired=retry_repaired,
                 )
             repair_box.empty()
             if repaired:

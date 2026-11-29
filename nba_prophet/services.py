@@ -509,6 +509,7 @@ class AppService:
         end: date,
         progress: Progress | None = None,
         max_dates: int | None = None,
+        retry_repaired: bool = False,
     ) -> dict[str, Any]:
         """Recover games skipped by the old tip-time parser. Manual-only."""
         report = self._progress("REPAIR", progress)
@@ -522,6 +523,7 @@ class AppService:
                 self.settings,
                 progress=report,
                 max_dates=max_dates,
+                retry_repaired=retry_repaired,
             )
             self._finish(report, result["message"])
             return result
