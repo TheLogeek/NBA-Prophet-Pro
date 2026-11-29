@@ -1,0 +1,163 @@
+/* Enterprise-style shell: near-black surfaces, orange accent, tight typography.
+   Native Streamlit widgets are themed in .streamlit/config.toml to match. */
+:root{
+  --bg:#0a0b0d;
+  --surface:#121418;
+  --surface-2:#181b21;
+  --line:#282c34;
+  --line-strong:#3a404a;
+  --orange:#ff6a1a;
+  --orange-soft:#ffb27a;
+  --text:#f3f5f8;
+  --muted:#929aa8;
+}
+.stApp{background:var(--bg)}
+.stApp::before{content:"";position:fixed;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--orange),#ffb27a 55%,var(--orange));z-index:100}
+.block-container{padding:2.2rem 2.6rem 3rem;max-width:1240px}
+
+/* headings and type */
+.stApp .block-container h1,
+.stApp .block-container h2,
+.stApp .block-container h3{color:var(--text);letter-spacing:-.015em}
+.stApp .block-container h1{font-size:1.9rem;font-weight:700;padding-bottom:.7rem;border-bottom:1px solid var(--line)}
+.stApp .block-container h2{font-size:1rem;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:#c8ced9;margin-top:1.9rem}
+.stApp .block-container h3{font-size:.95rem;font-weight:650;color:#dbe0e9}
+[data-testid="stCaptionContainer"]{color:var(--muted)!important;font-size:.82rem}
+p,li{color:#d5dae3}
+hr{border-color:var(--line)}
+
+/* sidebar as a navigation rail */
+[data-testid="stSidebar"]{background:#0e1013;border-right:1px solid var(--line)}
+[data-testid="stSidebar"] > div:first-child{border-top:3px solid var(--orange)}
+[data-testid="stSidebar"] h1{font-size:1.1rem;border:0;padding:0;color:var(--text)!important}
+[data-testid="stSidebar"] [data-testid="stRadio"] label{font-weight:550;color:#c8ced9}
+[data-testid="stSidebar"] [data-testid="stRadio"] label:hover{color:var(--text)}
+
+/* native widgets */
+[data-testid="stMetric"]{background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:12px 14px}
+[data-testid="stMetricLabel"]{color:var(--muted);font-size:.72rem;text-transform:uppercase;letter-spacing:.08em}
+[data-testid="stMetricValue"]{color:var(--text);font-weight:650;font-variant-numeric:tabular-nums}
+.stButton>button{border-radius:4px;font-weight:600;letter-spacing:.01em;height:2.5rem}
+.stApp [data-testid="stButton"] button[kind="primary"]{background:var(--orange)!important;color:#0a0b0d!important;border:1px solid var(--orange)!important}
+.stApp [data-testid="stButton"] button:hover{border-color:var(--orange)!important}
+[data-testid="stExpander"]{background:var(--surface);border:1px solid var(--line);border-radius:4px}
+[data-testid="stDataFrame"]{border:1px solid var(--line);border-radius:4px}
+
+/* ---- prediction card: only four answers ---- */
+.nb-card{
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-left:3px solid var(--orange);
+  border-radius:4px;
+  padding:18px 20px 16px;
+  margin:10px 0 14px;
+}
+.nb-label{
+  font-size:.68rem;
+  font-weight:700;
+  letter-spacing:.12em;
+  text-transform:uppercase;
+  color:var(--muted);
+}
+.nb-head{padding-bottom:12px;margin-bottom:14px;border-bottom:1px solid var(--line)}
+.nb-match{margin-top:5px;font-size:1.08rem;font-weight:700;color:var(--text);letter-spacing:-.01em}
+.nb-sub{margin-top:4px;font-size:.74rem;color:var(--muted);letter-spacing:.04em}
+.nb-vs{color:var(--muted);font-size:.86rem;font-weight:400}
+
+.nb-callout{
+  border:1px solid var(--line);
+  border-left:3px solid var(--orange);
+  border-radius:4px;
+  padding:14px 16px;
+  background:rgba(255,106,26,.06);
+}
+.nb-callout-empty{border-left-color:var(--line-strong);background:var(--surface-2)}
+.nb-callout-value{
+  margin-top:6px;
+  font-size:1.75rem;
+  font-weight:750;
+  line-height:1.1;
+  letter-spacing:-.02em;
+  color:var(--orange);
+}
+.nb-callout-empty .nb-callout-value{color:var(--muted);font-size:1.35rem}
+.nb-callout-note{margin-top:6px;font-size:.78rem;line-height:1.5;color:#b9c1d0}
+
+.nb-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.nb-stat{background:var(--surface-2);border:1px solid var(--line);border-radius:4px;padding:13px 15px}
+.nb-stat-value{
+  margin-top:7px;
+  font-size:1.7rem;
+  font-weight:700;
+  line-height:1.15;
+  color:var(--text);
+  font-variant-numeric:tabular-nums;
+  letter-spacing:-.02em;
+}
+.nb-team-value{font-size:1.12rem;letter-spacing:0}
+.nb-stat-note{margin-top:4px;font-size:.72rem;color:var(--muted)}
+
+.nb-confidence{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex-wrap:wrap;
+  margin-top:12px;
+  padding:10px 14px;
+  background:var(--surface-2);
+  border:1px solid var(--line);
+  border-radius:4px;
+}
+.nb-stars{color:var(--orange);font-size:1.05rem;letter-spacing:2px;white-space:nowrap}
+.nb-confidence-word{font-size:.8rem;font-weight:700;color:var(--text);text-transform:uppercase;letter-spacing:.06em}
+.nb-confidence-hint{margin-left:auto;font-size:.72rem;color:var(--muted)}
+
+.nb-alignment{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex-wrap:wrap;
+  margin-top:8px;
+  padding:8px 14px;
+  border:1px solid var(--line);
+  border-radius:4px;
+  background:var(--surface-2);
+}
+.nb-alignment strong{font-size:.78rem;letter-spacing:.06em}
+.nb-alignment-ok strong{color:#78d6a4}
+.nb-alignment-mixed strong{color:var(--orange)}
+.nb-alignment-neutral strong{color:var(--muted)}
+.nb-alignment-note{font-size:.72rem;color:var(--muted)}
+
+.nb-score-note{margin-top:8px;font-size:.72rem;color:var(--muted);line-height:1.35}
+
+.nb-scores-block{margin-top:16px;padding-top:13px;border-top:1px solid var(--line)}
+.nb-score-row{
+  display:flex;
+  justify-content:space-between;
+  align-items:baseline;
+  gap:14px;
+  padding:9px 2px;
+  border-bottom:1px solid var(--line);
+  font-size:.9rem;
+  color:#d5dae3;
+}
+.nb-score-row:last-child{border-bottom:0}
+.nb-score-row strong{
+  font-size:1.2rem;
+  font-weight:700;
+  color:var(--text);
+  font-variant-numeric:tabular-nums;
+}
+.nb-side{color:var(--muted);font-size:.75rem}
+
+.nb-half-block{margin-top:10px;padding-top:10px}
+.nb-half-block .nb-label{color:var(--muted)}
+.nb-half-block .nb-score-row{padding:6px 2px;font-size:.82rem}
+.nb-half-block .nb-score-row strong{font-size:1rem;color:#b8c0cc}
+.nb-half-block .nb-half-total strong{color:var(--orange)}
+
+@media (max-width:720px){
+  .nb-grid{grid-template-columns:1fr}
+  .nb-confidence-hint{margin-left:0;width:100%}
+}

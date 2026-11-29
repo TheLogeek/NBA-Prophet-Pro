@@ -1,0 +1,26 @@
+# Secrets and local configuration
+.env
+*.env.local
+
+# Generated data and artifacts
+cache/
+models/
+logs/
+*.log
+*.pkl
+*.joblib
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Separate project — never push (contains live credentials)
+NCAA Predictor/
+
+# Streamlit / OS
+.streamlit/secrets.toml
+.DS_Store
+Thumbs.db

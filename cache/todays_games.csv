@@ -1,0 +1,4 @@
+game_id,date,away_team,home_team,commence_time,game_time,over_line,under_line,over_price,under_price,home_inj_out,home_inj_doubtful,home_inj_questionable,home_key_player_out,home_inj_notes,away_inj_out,away_inj_doubtful,away_inj_questionable,away_key_player_out,away_inj_notes
+401869415,2026-04-27,Detroit Pistons,Orlando Magic,2026-04-28T00:00Z,12:00 AM ET,214.5,214.5,-110,-110,0,0,0,0,,0,0,0,0,
+401869373,2026-04-27,Oklahoma City Thunder,Phoenix Suns,2026-04-28T01:30Z,01:30 AM ET,213.5,213.5,-110,-110,0,0,0,0,,0,0,0,0,
+401869401,2026-04-27,Minnesota Timberwolves,Denver Nuggets,2026-04-28T02:30Z,02:30 AM ET,221.5,221.5,-110,-110,0,0,0,0,,0,0,0,0,

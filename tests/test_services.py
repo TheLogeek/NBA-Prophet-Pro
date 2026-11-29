@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import time
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pandas as pd
+
+from nba_prophet import services as services_module
+from nba_prophet.config import SETTINGS
+from nba_prophet.services import AppService, SyncResult
+
+
+def test_full_rescrape_archives_existing_dataset(tmp_path, monkeypatch) -> None:
+    settings = replace(SETTINGS, cache_dir=tmp_path / "cache", model_dir=tmp_path / "models", log_dir=tmp_path / "logs")
+    settings.ensure_dirs()
+    original = settings.historical_file
+    pd.DataFrame({"espn_id": ["old-1"], "date": ["2026-01-01"]}).to_csv(original, index=False)
+
+    service = AppService(settings)
+    monkeypatch.setattr(
+        service,
+        "sync_history",
+        lambda **_: SyncResult(added=42, days=1, message="Synced 42 new games"),
+    )
+    job = service.start_full_rescrape()
+    assert job.running or job.done
+
+    deadline = time.time() + 5
+    while service.job.running and time.time() < deadline:
+        time.sleep(0.05)
+    assert service.job.done
+    assert service.job.added == 42
+    assert not original.exists()
+    assert list(settings.cache_dir.glob("historical_data.backup_*.csv"))
+
+
+def test_train_reports_progress_to_console(tmp_path, monkeypatch, capsys) -> None:
+    settings = replace(SETTINGS, cache_dir=tmp_path / "cache", model_dir=tmp_path / "models", log_dir=tmp_path / "logs")
+    service = AppService(settings)
+    monkeypatch.setattr(service.repo, "load_historical", lambda: pd.DataFrame({"date": ["2026-01-01"]}))
+    monkeypatch.setattr(service.features, "build", lambda *args, **kwargs: pd.DataFrame({"feature": [1.0]}))
+    monkeypatch.setattr(services_module, "save_bundle", lambda bundle, settings: None)
+    monkeypatch.setattr(services_module, "file_hash", lambda path: "data-hash")
+    monkeypatch.setattr(service.repo, "save_status", lambda **kwargs: None)
+
+    class DummyTrainer:
+        def train(self, history, features, progress=None) -> SimpleNamespace:
+            assert progress is not None
+            progress("Training models 1/2 - total: fold 1/1 model 1/1")
+            progress("Training models 2/2 - winner classifier")
+            return SimpleNamespace(version="v-test", metrics={}, metadata={})
+
+    service.trainer = DummyTrainer()  # type: ignore[assignment]
+
+    bundle = service.train()
+    output = capsys.readouterr().out
+
+    assert bundle.version == "v-test"
+    assert "TRAIN: Loaded 1 historical game(s)" in output
+    assert "50% Training models 1/2" in output
+    assert "TRAIN: Training complete - model v-test (" in output
+
+
+def test_backtest_reports_to_console(tmp_path, monkeypatch, capsys) -> None:
+    settings = replace(SETTINGS, cache_dir=tmp_path / "cache", model_dir=tmp_path / "models", log_dir=tmp_path / "logs")
+    service = AppService(settings)
+    monkeypatch.setattr(service.repo, "load_predictions", lambda: pd.DataFrame())
+    monkeypatch.setattr(service.repo, "load_historical", lambda: pd.DataFrame())
+    monkeypatch.setattr(services_module, "resolve_predictions", lambda *args, **kwargs: pd.DataFrame())
+    monkeypatch.setattr(service.repo, "load_backtest", lambda: pd.DataFrame({"game_id": ["graded-1"]}))
+
+    frame = service.run_backtest()
+    output = capsys.readouterr().out
+
+    assert len(frame) == 1
+    assert "BACKTEST: Resolving 0 saved prediction(s)" in output
+    assert "BACKTEST: Backtest ready - 1 graded row(s) (" in output
+
+
+def test_local_repairs_report_to_console(tmp_path, monkeypatch, capsys) -> None:
+    settings = replace(SETTINGS, cache_dir=tmp_path / "cache", model_dir=tmp_path / "models", log_dir=tmp_path / "logs")
+    service = AppService(settings)
+    monkeypatch.setattr(service, "assess", lambda: None)
+    monkeypatch.setattr(
+        service.repo,
+        "repair_clipped_scores",
+        lambda: {"repaired": 2, "message": "Repaired 2 games."},
+    )
+    monkeypatch.setattr(
+        service.repo,
+        "drop_preseason_games",
+        lambda: {"removed": 3, "message": "Removed 3 preseason games."},
+    )
+
+    assert service.repair_clipped_scores()["repaired"] == 2
+    assert service.drop_preseason_games()["removed"] == 3
+    output = capsys.readouterr().out
+
+    assert "REPAIR: Scanning historical cache for clipped scores" in output
+    assert "REPAIR: Repaired 2 games. (" in output
+    assert "CLEANUP: Scanning historical cache for preseason games" in output
+    assert "CLEANUP: Removed 3 preseason games. (" in output
