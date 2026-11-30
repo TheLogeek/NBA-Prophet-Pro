@@ -17,6 +17,7 @@ import pandas as pd
 
 from .config import Settings, SETTINGS
 from .logging_setup import get_logger
+from .player_logs import SEVERITY_COLUMNS
 from .teams import resolve_team
 from .utils import to_num
 
@@ -283,6 +284,8 @@ class FeatureEngineer:
         out["injury_pressure"] = home_pressure + away_pressure
         out["injury_count_advantage"] = away_inj["out"] - home_inj["out"]
         out["injury_report_available"] = min(home_available, away_available)
+        for column in SEVERITY_COLUMNS:
+            out[column] = to_num(row.get(column, 0.0))
 
         out["season_progress"] = float((row["date_ts"] - pd.Timestamp(year=row["season_value"], month=10, day=1)).days)
         out["month"] = float(row["date_ts"].month)

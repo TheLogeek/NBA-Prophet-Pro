@@ -552,6 +552,41 @@ def _data_page(service: AppService) -> None:
             if repaired:
                 st.success(repaired["message"])
                 st.caption(f"Audited file: `{esc(repaired['file'])}`")
+
+        st.markdown("**Player boxscores for injury severity**")
+        st.caption(
+            "Manual only. Fetches real ESPN final boxscores into a separate audited file. "
+            "Pre-game PPG uses only games that ended before the target game. Retrain after backfilling."
+        )
+        log_col1, log_col2 = st.columns(2)
+        log_start = log_col1.date_input(
+            "Player log backfill start", value=date(2021, 11, 1), key="player_logs_start"
+        )
+        log_end = log_col2.date_input(
+            "Player log backfill end", value=date.today(), key="player_logs_end"
+        )
+        max_log_games = st.number_input(
+            "Games per click (smaller = more reliable)",
+            min_value=1, max_value=1000, value=150, step=50, key="player_logs_max_games",
+        )
+        if st.button("Backfill player boxscores", width="stretch"):
+            log_box = st.empty()
+
+            def log_progress(message: str) -> None:
+                log_box.caption(esc(message))
+
+            with st.spinner("Fetching real ESPN boxscores..."):
+                logs_result = _act(
+                    service.backfill_player_logs,
+                    log_start,
+                    log_end,
+                    progress=log_progress,
+                    max_games=int(max_log_games),
+                )
+            log_box.empty()
+            if logs_result:
+                st.success(logs_result["message"])
+                st.caption(f"Audited file: `{esc(logs_result['file'])}`")
         st.subheader("Repair old scores")
         st.caption("Fixes scores clipped by the old scraper using data already in the file. No ESPN call — takes seconds.")
         if st.checkbox("I understand the original file will be archived", key="confirm_repair"):

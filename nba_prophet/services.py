@@ -23,6 +23,7 @@ from .injury_history import attach_injury_columns, backfill_injury_reports, repa
 from .logging_setup import configure_logging, get_logger
 from .modeling import ModelBundle, ModelTrainer, load_bundle, save_bundle
 from .odds import OddsClient
+from .player_logs import attach_severity_columns, backfill_player_logs, live_injury_frame
 from .utils import file_hash, to_num
 
 log = get_logger("services")
@@ -358,6 +359,9 @@ class AppService:
                 for g in games
             ]
         )
+        targets = attach_severity_columns(
+            targets, self.settings, injuries=live_injury_frame(games)
+        )
         history = self.repo.load_historical()
         if history.empty:
             raise RuntimeError("No historical data available for features")
@@ -449,6 +453,7 @@ class AppService:
                 f"Audited injury reports mapped to {injury_coverage} of {len(history)} game(s); "
                 "unverified games keep an explicit missing-data flag."
             )
+            history = attach_severity_columns(history, self.settings)
             report("Building leakage-safe features for all games...")
             features = self.features.build(history, history, interleave=True)
             report(f"Feature matrix ready ({features.shape[1]} columns); starting model fits...")
@@ -530,6 +535,33 @@ class AppService:
         except Exception as exc:
             self._fail(report, str(exc))
             log.error("Injury gap repair failed: %s", exc)
+            raise
+
+    def backfill_player_logs(
+        self,
+        start: date,
+        end: date,
+        progress: Progress | None = None,
+        max_games: int | None = None,
+    ) -> dict[str, Any]:
+        """Fetch real ESPN boxscores for pre-game PPG. Manual-only."""
+        report = self._progress("PLAYER LOGS", progress)
+        try:
+            report("Loading finished games and saved player-log state...")
+            history = self.repo.load_historical()
+            result = backfill_player_logs(
+                start,
+                end,
+                history,
+                self.settings,
+                progress=report,
+                max_games=max_games,
+            )
+            self._finish(report, result["message"])
+            return result
+        except Exception as exc:
+            self._fail(report, str(exc))
+            log.error("Player log backfill failed: %s", exc)
             raise
 
     # -------------------------------------------------------------------- backtest
