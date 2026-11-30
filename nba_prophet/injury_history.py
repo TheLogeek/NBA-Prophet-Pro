@@ -719,7 +719,11 @@ def repair_injury_gaps(
                 )
             )
         if not reports:
+            # No saved URL, or every saved PDF was unreadable. Mark the date as
+            # handled so a future click does not retry it forever.
             failed_dates += 1
+            entry["repaired_at"] = datetime.now(timezone.utc).isoformat()
+            save_backfill_state(state, settings)
             continue
 
         day_rows: list[dict[str, Any]] = []

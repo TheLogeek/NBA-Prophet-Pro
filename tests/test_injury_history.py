@@ -314,6 +314,41 @@ def test_repair_skips_dates_that_still_have_unrecoverable_games(
     assert "All gap dates in this range are finished" in second["message"]
 
 
+def test_repair_marks_dates_without_stored_urls_as_finished(tmp_path: Path) -> None:
+    settings = replace(SETTINGS, cache_dir=tmp_path)
+    state = {
+        "2022-01-01": {
+            "status": "no_report", "mapped_games": 0, "missing_games": 1,
+            "report_urls": [], "mapped_game_ids": [], "missing_game_ids": ["401360358"],
+        }
+    }
+    injuries.save_backfill_state(state, settings)
+    history = pd.DataFrame([{
+        "date": "2022-01-01", "home_team": "Milwaukee Bucks",
+        "away_team": "New Orleans Pelicans", "espn_id": "401360358",
+    }])
+    calls: list[str] = []
+
+    def fetcher(url: str, cfg: object) -> bytes:
+        calls.append(url)
+        return b"real-pdf-bytes"
+
+    result = injuries.repair_injury_gaps(
+        date(2022, 1, 1), date(2022, 1, 1), history, settings, fetcher=fetcher
+    )
+    assert result["failed_dates"] == 1
+    assert result["remaining_dates"] == 0
+    assert calls == []
+    saved = injuries.load_backfill_state(settings)
+    assert saved["2022-01-01"]["repaired_at"]
+
+    repeat = injuries.repair_injury_gaps(
+        date(2022, 1, 1), date(2022, 1, 1), history, settings, fetcher=fetcher
+    )
+    assert repeat["dates_run"] == 0
+    assert calls == []
+
+
 def test_resume_skips_completed_dates_without_refetching_or_duplicates(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
