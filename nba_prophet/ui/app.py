@@ -26,6 +26,9 @@ from .components import (
 )
 
 PAGES = ("Predictions", "Model analytics", "Backtesting", "Data & models")
+EARLIEST_SEASON_START = min(
+    date.fromisoformat(value) for value in SETTINGS.regular_season_starts.values()
+)
 log = get_logger("ui")
 
 
@@ -478,7 +481,7 @@ def _data_page(service: AppService) -> None:
         )
         injury_col1, injury_col2 = st.columns(2)
         injury_start = injury_col1.date_input(
-            "Injury backfill start", value=date(2021, 11, 1), key="injury_backfill_start"
+            "Injury backfill start", value=EARLIEST_SEASON_START, key="injury_backfill_start"
         )
         injury_end = injury_col2.date_input(
             "Injury backfill end", value=date.today(), key="injury_backfill_end"
@@ -560,7 +563,7 @@ def _data_page(service: AppService) -> None:
         )
         log_col1, log_col2 = st.columns(2)
         log_start = log_col1.date_input(
-            "Player log backfill start", value=date(2021, 11, 1), key="player_logs_start"
+            "Player log backfill start", value=EARLIEST_SEASON_START, key="player_logs_start"
         )
         log_end = log_col2.date_input(
             "Player log backfill end", value=date.today(), key="player_logs_end"
