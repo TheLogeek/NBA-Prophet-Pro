@@ -63,6 +63,12 @@ class ESPNClient:
             raise ESPNError(f"Unexpected ESPN payload for {path}: {type(payload).__name__}")
         return payload
 
+    # ------------------------------------------------------------------ boxscore
+
+    def summary(self, event_id: str) -> dict[str, Any]:
+        """Real final boxscore for one event. Manual backfill use only."""
+        return self._get("summary", {"event": str(event_id)})
+
     # ------------------------------------------------------------------ scoreboard
 
     def scoreboard(self, day: date | str) -> list[Game]:

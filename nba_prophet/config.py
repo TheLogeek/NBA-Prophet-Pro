@@ -103,6 +103,14 @@ class Settings:
         return self.cache_dir / "injury_backfill_state.json"
 
     @property
+    def player_logs_file(self) -> Path:
+        return self.cache_dir / "player_game_logs.csv"
+
+    @property
+    def player_logs_state_file(self) -> Path:
+        return self.cache_dir / "player_logs_state.json"
+
+    @property
     def bets_file(self) -> Path:
         return self.cache_dir / "my_bets.csv"
 
