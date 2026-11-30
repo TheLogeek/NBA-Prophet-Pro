@@ -190,17 +190,20 @@ def backfill_player_logs(
     seen = set(existing["game_id"].astype(str))
 
     games: list[tuple[date, str, Any]] = []
+    skipped = 0
     if not history.empty:
         for _, row in history.iterrows():
             day = _date_only(row.get("date"))
             game_id = _text(row.get("espn_id"))
-            if day is None or not game_id:
+            if day is None or not game_id or not (start <= day <= end):
                 continue
-            if start <= day <= end and game_id not in seen and not state.get(game_id, {}).get("done"):
-                games.append((day, game_id, row.get("season", "")))
+            if game_id in seen or state.get(game_id, {}).get("done"):
+                skipped += 1
+                continue
+            games.append((day, game_id, row.get("season", "")))
     games.sort(key=lambda item: (item[0], item[1]))
     run_games = games[:max_games] if max_games else games
-    skipped = len(games) - len(run_games)
+    skipped += len(games) - len(run_games)
 
     added = 0
     failed = 0
@@ -216,7 +219,8 @@ def backfill_player_logs(
         if not rows:
             failed += 1
             continue
-        existing = pd.concat([existing, pd.DataFrame(rows)], ignore_index=True)
+        incoming = pd.DataFrame(rows)
+        existing = incoming if existing.empty else pd.concat([existing, incoming], ignore_index=True)
         added += len(rows)
         state[game_id] = {"done": True, "rows": len(rows), "date": day.isoformat(), "backfilled_at": now}
         save_log_state(state, settings)

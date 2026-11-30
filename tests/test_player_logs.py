@@ -1,0 +1,131 @@
+"""Phase B severity must come from real prior boxscores, never guesses."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from nba_prophet import player_logs as logs
+from nba_prophet.config import SETTINGS
+
+
+def _payload(name: str, points: float, day: str) -> dict[str, Any]:
+    return {
+        "boxscore": {
+            "players": [{
+                "team": {"displayName": "Boston Celtics"},
+                "statistics": [{
+                    "keys": ["minutes", "points"],
+                    "athletes": [{
+                        "athlete": {"id": "1", "displayName": name},
+                        "stats": ["30", str(points)],
+                        "didNotPlay": False,
+                    }],
+                }],
+            }]
+        }
+    }
+
+
+def test_parse_summary_reads_real_points_from_fixture() -> None:
+    payload = json.loads(
+        (Path(__file__).parent / "fixtures" / "summary_final.json").read_text(encoding="utf-8")
+    )
+    rows = logs.parse_summary(payload, "401359918", date(2021, 11, 1), 2022)
+
+    assert rows
+    dean = next(row for row in rows if row["player_name"] == "Dean Wade")
+    assert dean["points"] == 7.0
+    assert dean["player_id"] == "3912848"
+    assert dean["game_id"] == "401359918"
+
+
+def test_backfill_player_logs_skips_games_already_done(tmp_path: Path) -> None:
+    settings = replace(SETTINGS, cache_dir=tmp_path)
+    history = pd.DataFrame([
+        {"date": date(2022, 1, 1), "espn_id": "1", "season": 2022},
+        {"date": date(2022, 1, 2), "espn_id": "2", "season": 2022},
+    ])
+    calls: list[str] = []
+
+    def fetcher(game_id: str) -> dict[str, Any]:
+        calls.append(game_id)
+        return _payload("Jayson Tatum", 20.0, "2022-01-01")
+
+    first = logs.backfill_player_logs(
+        date(2022, 1, 1), date(2022, 1, 2), history, settings, fetcher=fetcher
+    )
+    assert first["rows_added"] == 2
+    assert sorted(calls) == ["1", "2"]
+    assert len(pd.read_csv(settings.player_logs_file)) == 2
+
+    def fail_if_called(game_id: str) -> dict[str, Any]:
+        raise AssertionError("already-done game was fetched again")
+
+    second = logs.backfill_player_logs(
+        date(2022, 1, 1), date(2022, 1, 2), history, settings, fetcher=fail_if_called
+    )
+    assert second["skipped_games"] == 2
+    assert len(pd.read_csv(settings.player_logs_file)) == 2
+
+
+def test_pregame_ppg_ignores_target_game_and_dnp() -> None:
+    frame = pd.DataFrame([
+        {"date": "2022-01-01", "game_id": "1", "team": "Boston Celtics", "player_name": "Jayson Tatum", "points": 10.0, "did_not_play": 0},
+        {"date": "2022-01-02", "game_id": "2", "team": "Boston Celtics", "player_name": "Jayson Tatum", "points": 20.0, "did_not_play": 0},
+        {"date": "2022-01-03", "game_id": "3", "team": "Boston Celtics", "player_name": "Jayson Tatum", "points": 30.0, "did_not_play": 0},
+        {"date": "2022-01-04", "game_id": "4", "team": "Boston Celtics", "player_name": "Jayson Tatum", "points": 40.0, "did_not_play": 0},
+        {"date": "2022-01-05", "game_id": "5", "team": "Boston Celtics", "player_name": "Jayson Tatum", "points": 99.0, "did_not_play": 0},
+        {"date": "2022-01-04", "game_id": "6", "team": "Boston Celtics", "player_name": "Jayson Tatum", "points": 99.0, "did_not_play": 1},
+    ])
+    team = logs._team_key("Boston Celtics")
+
+    ppg, known = logs.pregame_ppg(frame, "", "Tatum, Jayson", team, date(2022, 1, 5))
+    assert known
+    assert ppg == 25.0  # (10 + 20 + 30 + 40) / 4; the 99-point target game is excluded
+
+    short = frame[frame["game_id"].isin(["3", "4"])]
+    assert logs.pregame_ppg(short, "", "Jayson Tatum", team, date(2022, 1, 5)) == (0.0, False)
+
+
+def test_attach_severity_columns_uses_known_pregame_ppg(tmp_path: Path) -> None:
+    settings = replace(SETTINGS, cache_dir=tmp_path)
+    rows = []
+    for day in range(1, 6):
+        for name, points in (("Jayson Tatum", 20.0), ("Jaylen Brown", 10.0)):
+            rows.append({
+                "game_id": f"p{day}", "date": f"2022-01-0{day}", "season": "2022",
+                "team": "Boston Celtics", "player_id": "1", "player_name": name,
+                "points": points, "minutes": "35", "did_not_play": 0,
+            })
+    # A target-night boxscore must never be used.
+    rows.append({
+        "game_id": "target", "date": "2022-01-06", "season": "2022",
+        "team": "Boston Celtics", "player_id": "1", "player_name": "Jayson Tatum",
+        "points": 99.0, "minutes": "35", "did_not_play": 0,
+    })
+    pd.DataFrame(rows).to_csv(settings.player_logs_file, index=False)
+
+    injuries = pd.DataFrame([
+        {"game_id": "999", "team_side": "home", "team": "Boston Celtics", "player": "Tatum, Jayson", "status_bucket": "out"},
+        {"game_id": "999", "team_side": "away", "team": "Los Angeles Lakers", "player": "Brown, Jaylen", "status_bucket": "questionable"},
+    ])
+    frame = pd.DataFrame([{
+        "espn_id": "999", "date": "2022-01-06", "season": 2022,
+        "home_team": "Boston Celtics", "away_team": "Los Angeles Lakers",
+    }])
+
+    result = logs.attach_severity_columns(frame, settings, injuries=injuries)
+    row = result.iloc[0]
+    assert row["home_missing_ppg"] == 20.0
+    assert row["home_missing_ppg_weighted"] == 20.0
+    assert row["home_star_out"] == 1.0
+    assert row["home_ppg_known"] == 1.0
+    # The away player's team is deliberately wrong, so no fabricated match is allowed.
+    assert row["away_missing_ppg"] == 0.0
+    assert row["away_ppg_known"] == 0.0
