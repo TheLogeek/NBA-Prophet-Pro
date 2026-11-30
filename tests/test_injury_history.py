@@ -542,3 +542,17 @@ def test_resume_false_refetches_even_completed_dates(
     assert result["resumed_days"] == 0
     assert result["rows_added"] == 0  # still no duplicates thanks to merge
     assert len(calls) == 2  # but it did re-fetch
+
+
+def test_merge_rows_drops_exact_duplicates() -> None:
+    row = {column: "" for column in injuries.INJURY_HISTORY_COLUMNS}
+    row.update({
+        "game_id": "999", "date": "2022-01-01", "team_side": "away",
+        "player": "Collins, Zach", "status": "Out", "status_bucket": "out",
+    })
+    existing = pd.DataFrame([row], columns=injuries.INJURY_HISTORY_COLUMNS)
+
+    merged, added = injuries._merge_rows(existing, [dict(row)])
+
+    assert added == 0
+    assert len(merged) == 1

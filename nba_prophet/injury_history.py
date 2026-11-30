@@ -413,7 +413,8 @@ def _merge_rows(existing: pd.DataFrame, fresh: list[dict[str, Any]]) -> tuple[pd
     if not novel:
         return existing, 0
     combined = pd.concat([existing, pd.DataFrame(novel)], ignore_index=True)
-    return combined[INJURY_HISTORY_COLUMNS], len(novel)
+    combined = combined.drop_duplicates(subset=INJURY_HISTORY_COLUMNS, keep="last")
+    return combined[INJURY_HISTORY_COLUMNS], max(len(combined) - len(existing), 0)
 
 
 def load_injury_history(settings: Settings = SETTINGS) -> pd.DataFrame:
