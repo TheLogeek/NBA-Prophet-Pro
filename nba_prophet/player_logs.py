@@ -29,16 +29,26 @@ PLAYER_LOG_COLUMNS = [
     "game_id", "date", "season", "team", "player_id", "player_name",
     "points", "minutes", "did_not_play",
 ]
+IMPACT_COLUMNS = (
+    "home_missing_minutes", "away_missing_minutes",
+    "home_missing_minutes_weighted", "away_missing_minutes_weighted",
+    "home_missing_minutes_share", "away_missing_minutes_share",
+    "home_missing_points_share", "away_missing_points_share",
+    "home_star_out_minutes", "away_star_out_minutes",
+    "home_minutes_known", "away_minutes_known",
+)
 SEVERITY_COLUMNS = (
     "home_missing_ppg", "away_missing_ppg",
     "home_missing_ppg_weighted", "away_missing_ppg_weighted",
     "home_star_out", "away_star_out",
     "home_ppg_known", "away_ppg_known",
-)
+) + IMPACT_COLUMNS
 STATUS_WEIGHTS = {"out": 1.0, "doubtful": 0.5, "questionable": 0.25, "probable": 0.1}
 PPG_WINDOW = 10
 MIN_PRIOR_GAMES = 3
 STAR_PPG = 20.0
+STAR_MINUTES = 28.0
+TEAM_REGULATION_MINUTES = 240.0
 _SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
 Progress = Callable[[str], None]
 
@@ -298,22 +308,28 @@ def live_injury_frame(games: Any) -> pd.DataFrame:
 
 
 class _SeverityIndex:
-    """One pass over the player log makes every pre-game PPG a binary search.
+    """One pass over the player log makes every pre-game stat a binary search.
 
     The old lookup copied and re-normalized the whole 147k-row log for each of
     ~58k injury rows. Here names/teams/dates are normalized once, DNPs are
     dropped once, and each player's games are stored as a sorted date list with
-    a prefix-sum of points. A query is O(log n) and reads the trailing window in
-    constant time.
+    prefix sums of points and minutes. A query is O(log n) and reads the trailing
+    window in constant time. Team scoring totals are indexed the same way so a
+    player's points can be expressed as a share of their team's output.
     """
 
     def __init__(self, logs: pd.DataFrame) -> None:
-        self._series: dict[tuple[str, tuple[str, str]], tuple[list[date], list[float]]] = {}
+        # (name, team_key) -> (dates, points_prefix, minutes_prefix)
+        self._series: dict[
+            tuple[str, tuple[str, str]], tuple[list[date], list[float], list[float]]
+        ] = {}
+        self._team_series: dict[tuple[str, str], tuple[list[date], list[float]]] = {}
         self._names_by_last: dict[str, list[str]] = {}
         if logs is None or logs.empty:
             return
 
         points = to_num_frame(logs["points"])
+        minutes = to_num_frame(logs["minutes"])
         did_not_play = to_num_frame(logs["did_not_play"])
         dates = pd.to_datetime(logs["date"], errors="coerce").dt.date
         usable = dates.notna() & (did_not_play == 0)
@@ -326,29 +342,69 @@ class _SeverityIndex:
             "name": logs.loc[usable, "player_name"].map(normalize_player_name),
             "team_key": logs.loc[usable, "team"].map(_team_key),
             "points": points[usable],
+            "minutes": minutes[usable],
         }).sort_values(["date", "game_id"], kind="mergesort")
 
-        for day, name, team_key, value in zip(
-            subset["date"], subset["name"], subset["team_key"], subset["points"]
+        for day, name, team_key, value, mins in zip(
+            subset["date"], subset["name"], subset["team_key"],
+            subset["points"], subset["minutes"],
         ):
             if not name:
                 continue
             key = (name, team_key)
             series = self._series.get(key)
             if series is None:
-                series = ([], [0.0])
+                series = ([], [0.0], [0.0])
                 self._series[key] = series
             series[0].append(day)
             series[1].append(series[1][-1] + float(value))
+            series[2].append(series[2][-1] + float(mins))
 
         for name in sorted({name for name, _ in self._series}):
             words = name.split()
             if words:
                 self._names_by_last.setdefault(words[-1], []).append(name)
 
+        team_totals = (
+            subset.groupby(["game_id", "team_key"], as_index=False)
+            .agg(date=("date", "first"), points=("points", "sum"))
+            .sort_values(["date", "game_id"], kind="mergesort")
+        )
+        for day, team_key, value in zip(
+            team_totals["date"], team_totals["team_key"], team_totals["points"]
+        ):
+            entry = self._team_series.get(team_key)
+            if entry is None:
+                entry = ([], [])
+                self._team_series[team_key] = entry
+            entry[0].append(day)
+            entry[1].append(float(value))
+
     @property
     def ready(self) -> bool:
         return bool(self._series)
+
+    def pregame_profile(
+        self,
+        name: str,
+        team_key: tuple[str, str],
+        target: date,
+        window: int = PPG_WINDOW,
+        min_games: int = MIN_PRIOR_GAMES,
+    ) -> tuple[float, float, bool]:
+        """Trailing (points, minutes) per game from strictly earlier games."""
+        series = self._series.get((name, team_key))
+        if series is None:
+            return 0.0, 0.0, False
+        dates, points_prefix, minutes_prefix = series
+        count = bisect_left(dates, target)
+        if count < min_games:
+            return 0.0, 0.0, False
+        start = max(0, count - window)
+        games = count - start
+        points = (points_prefix[count] - points_prefix[start]) / games
+        minutes = (minutes_prefix[count] - minutes_prefix[start]) / games
+        return round(points, 3), round(minutes, 3), True
 
     def pregame_ppg(
         self,
@@ -358,16 +414,26 @@ class _SeverityIndex:
         window: int = PPG_WINDOW,
         min_games: int = MIN_PRIOR_GAMES,
     ) -> tuple[float, bool]:
-        series = self._series.get((name, team_key))
-        if series is None:
+        points, _, found = self.pregame_profile(name, team_key, target, window, min_games)
+        return points, found
+
+    def team_pregame_points(
+        self,
+        team_key: tuple[str, str],
+        target: date,
+        window: int = PPG_WINDOW,
+    ) -> tuple[float, bool]:
+        """Trailing team points per game from strictly earlier team games."""
+        entry = self._team_series.get(team_key)
+        if entry is None:
             return 0.0, False
-        dates, prefix = series
+        dates, values = entry
         count = bisect_left(dates, target)
-        if count < min_games:
+        if count < 1:
             return 0.0, False
         start = max(0, count - window)
-        total = prefix[count] - prefix[start]
-        return round(total / (count - start), 3), True
+        sample = values[start:count]
+        return round(float(sum(sample) / len(sample)), 3), True
 
     def unique_name_for_last(self, name: str) -> str | None:
         """Match the old fallback: only a unique surname is safe to reuse."""
@@ -376,6 +442,7 @@ class _SeverityIndex:
             return None
         candidates = self._names_by_last.get(words[-1], [])
         return candidates[0] if len(candidates) == 1 else None
+
 
 
 def attach_severity_columns(
@@ -423,32 +490,54 @@ def attach_severity_columns(
                 continue
             team_key = _team_key(anchor[f"{side}_team"])
             missing = weighted = star = 0.0
-            known = eligible = 0
+            missing_minutes = weighted_minutes = 0.0
+            minutes_share = points_share = 0.0
+            star_minutes = 0.0
+            known = eligible = minutes_known = 0
+            team_points, team_known = index.team_pregame_points(team_key, target_date)
             for _, injury in rows.iterrows():
                 bucket = injury["status_bucket"]
                 name = injury["player"]
                 if bucket not in STATUS_WEIGHTS or not name:
                     continue
                 eligible += 1
-                ppg, found = index.pregame_ppg(name, team_key, target_date)
+                resolved = name
+                ppg, mpg, found = index.pregame_profile(resolved, team_key, target_date)
                 if not found:
-                    candidate = index.unique_name_for_last(name)
+                    candidate = index.unique_name_for_last(resolved)
                     if candidate is not None:
-                        ppg, found = index.pregame_ppg(candidate, team_key, target_date)
+                        resolved = candidate
+                        ppg, mpg, found = index.pregame_profile(resolved, team_key, target_date)
                 if not found:
                     continue
                 weight = STATUS_WEIGHTS[bucket]
                 missing += ppg
                 weighted += ppg * weight
+                missing_minutes += mpg
+                weighted_minutes += mpg * weight
+                minutes_share += (mpg / TEAM_REGULATION_MINUTES) * weight
+                if team_known and team_points > 0:
+                    points_share += (ppg / team_points) * weight
                 known += 1
-                if bucket == "out" and ppg >= STAR_PPG:
-                    star = 1.0
+                if mpg > 0:
+                    minutes_known += 1
+                if bucket == "out":
+                    if ppg >= STAR_PPG:
+                        star = 1.0
+                    if mpg >= STAR_MINUTES:
+                        star_minutes = 1.0
             denominator = max(eligible, 1)
             for position in positions:
                 values[f"{side}_missing_ppg"][position] = round(missing, 3)
                 values[f"{side}_missing_ppg_weighted"][position] = round(weighted, 3)
                 values[f"{side}_star_out"][position] = star
                 values[f"{side}_ppg_known"][position] = round(known / denominator, 3)
+                values[f"{side}_missing_minutes"][position] = round(missing_minutes, 3)
+                values[f"{side}_missing_minutes_weighted"][position] = round(weighted_minutes, 3)
+                values[f"{side}_missing_minutes_share"][position] = round(minutes_share, 4)
+                values[f"{side}_missing_points_share"][position] = round(points_share, 4)
+                values[f"{side}_star_out_minutes"][position] = star_minutes
+                values[f"{side}_minutes_known"][position] = round(minutes_known / denominator, 3)
 
     for column in SEVERITY_COLUMNS:
         out[column] = values[column]
