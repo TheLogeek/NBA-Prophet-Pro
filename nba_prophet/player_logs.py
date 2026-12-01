@@ -89,10 +89,25 @@ def _date_only(value: Any) -> date | None:
 
 
 def status_bucket(status: Any) -> str:
+    """Map any feed's status text onto the four buckets the model was trained on.
+
+    Training labels come from the NBA PDFs (Out/Questionable/Probable/Doubtful),
+    but the live ESPN feed also emits ``Day-To-Day`` and ``Suspension``. Those are
+    real availability states, so they must reach the model instead of being
+    silently dropped. Map them to the closest trained bucket rather than inventing
+    a new one the model has never seen:
+
+    * ``Day-To-Day`` -> ``questionable`` (genuinely a game-time decision)
+    * ``Suspension`` -> ``out`` (definitely not playing)
+    """
     low = _text(status).lower()
     for bucket in STATUS_WEIGHTS:
         if low.startswith(bucket):
             return bucket
+    if low.startswith(("day-to-day", "day to day", "gtd", "game time", "game-time")):
+        return "questionable"
+    if low.startswith("suspension") or low.startswith("suspend"):
+        return "out"
     return ""
 
 

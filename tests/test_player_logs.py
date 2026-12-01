@@ -226,6 +226,57 @@ def test_attach_impact_columns_use_minutes_and_team_share(tmp_path: Path) -> Non
     assert row["home_minutes_known"] == 1.0
 
 
+def test_status_bucket_maps_live_espn_statuses_onto_trained_labels() -> None:
+    """ESPN sends Day-To-Day and Suspension; both must reach the model.
+
+    The model was trained on Out/Questionable/Probable/Doubtful. Anything the
+    live feed calls Day-To-Day is a game-time decision and must not be silently
+    dropped; a suspension means the player is definitely unavailable.
+    """
+    assert logs.status_bucket("Out") == "out"
+    assert logs.status_bucket("Questionable") == "questionable"
+    assert logs.status_bucket("Probable") == "probable"
+    assert logs.status_bucket("Doubtful") == "doubtful"
+    assert logs.status_bucket("Day-To-Day") == "questionable"
+    assert logs.status_bucket("day to day") == "questionable"
+    assert logs.status_bucket("GTD") == "questionable"
+    assert logs.status_bucket("Suspension") == "out"
+    # Unknown or healthy statuses must stay unmapped, never guessed.
+    assert logs.status_bucket("Available") == ""
+    assert logs.status_bucket("") == ""
+
+
+def test_live_injury_frame_feeds_day_to_day_into_severity(tmp_path: Path) -> None:
+    """A live Day-To-Day star must produce real severity, not a silent zero."""
+    settings = replace(SETTINGS, cache_dir=tmp_path)
+    rows = _log_rows("Jayson Tatum", 20.0)  # 5 games, 35 minutes, 20 points
+    pd.DataFrame(rows).to_csv(settings.player_logs_file, index=False)
+
+    class _Team:
+        name = "Boston Celtics"
+
+    class _Injury:
+        player = "Jayson Tatum"
+        status = "Day-To-Day"
+
+    class _Game:
+        game_id = "999"
+        date = "2022-01-06"
+        home = _Team()
+        away = _Team()
+        injuries_home = [_Injury()]
+        injuries_away = []
+
+    live = logs.live_injury_frame([_Game()])
+    assert live.iloc[0]["status_bucket"] == "questionable"
+    row = logs.attach_severity_columns(_target_frame(), settings, injuries=live).iloc[0]
+
+    assert row["home_missing_ppg"] == 20.0
+    assert row["home_missing_minutes"] == 35.0
+    assert row["home_missing_minutes_weighted"] == round(35.0 * 0.25, 3)
+    assert row["home_ppg_known"] == 1.0
+
+
 def test_team_pregame_points_exclude_target_game() -> None:
     frame = pd.DataFrame([
         {"game_id": "1", "date": "2022-01-01", "season": "2022", "team": "Boston Celtics",
