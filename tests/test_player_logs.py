@@ -129,3 +129,69 @@ def test_attach_severity_columns_uses_known_pregame_ppg(tmp_path: Path) -> None:
     # The away player's team is deliberately wrong, so no fabricated match is allowed.
     assert row["away_missing_ppg"] == 0.0
     assert row["away_ppg_known"] == 0.0
+
+
+def _log_rows(name: str, points: float, team: str = "Boston Celtics") -> list[dict[str, Any]]:
+    return [
+        {
+            "game_id": f"p{day}", "date": f"2022-01-0{day}", "season": "2022",
+            "team": team, "player_id": "1", "player_name": name,
+            "points": points, "minutes": "35", "did_not_play": 0,
+        }
+        for day in range(1, 6)
+    ]
+
+
+def _target_frame(day: str = "2022-01-06") -> pd.DataFrame:
+    return pd.DataFrame([{
+        "espn_id": "999", "date": day, "season": 2022,
+        "home_team": "Boston Celtics", "away_team": "Los Angeles Lakers",
+    }])
+
+
+def test_attach_severity_uses_unique_surname_fallback(tmp_path: Path) -> None:
+    settings = replace(SETTINGS, cache_dir=tmp_path)
+    pd.DataFrame(_log_rows("Jayson Tatum", 20.0)).to_csv(settings.player_logs_file, index=False)
+    injuries = pd.DataFrame([{
+        "game_id": "999", "team_side": "home", "team": "Boston Celtics",
+        "player": "T. Tatum", "status_bucket": "out",
+    }])
+
+    row = logs.attach_severity_columns(_target_frame(), settings, injuries=injuries).iloc[0]
+
+    assert row["home_missing_ppg"] == 20.0
+    assert row["home_star_out"] == 1.0
+
+
+def test_attach_severity_refuses_ambiguous_surname(tmp_path: Path) -> None:
+    settings = replace(SETTINGS, cache_dir=tmp_path)
+    rows = _log_rows("Jayson Tatum", 20.0) + _log_rows("Marcus Tatum", 10.0)
+    pd.DataFrame(rows).to_csv(settings.player_logs_file, index=False)
+    injuries = pd.DataFrame([{
+        "game_id": "999", "team_side": "home", "team": "Boston Celtics",
+        "player": "T. Tatum", "status_bucket": "out",
+    }])
+
+    row = logs.attach_severity_columns(_target_frame(), settings, injuries=injuries).iloc[0]
+
+    assert row["home_missing_ppg"] == 0.0
+    assert row["home_ppg_known"] == 0.0
+
+
+def test_attach_severity_excludes_dnp_from_ppg(tmp_path: Path) -> None:
+    settings = replace(SETTINGS, cache_dir=tmp_path)
+    rows = _log_rows("Jayson Tatum", 20.0)
+    rows.append({
+        "game_id": "dnp", "date": "2022-01-05", "season": "2022",
+        "team": "Boston Celtics", "player_id": "1", "player_name": "Jayson Tatum",
+        "points": 99.0, "minutes": "0", "did_not_play": 1,
+    })
+    pd.DataFrame(rows).to_csv(settings.player_logs_file, index=False)
+    injuries = pd.DataFrame([{
+        "game_id": "999", "team_side": "home", "team": "Boston Celtics",
+        "player": "Tatum, Jayson", "status_bucket": "out",
+    }])
+
+    row = logs.attach_severity_columns(_target_frame(), settings, injuries=injuries).iloc[0]
+
+    assert row["home_missing_ppg"] == 20.0

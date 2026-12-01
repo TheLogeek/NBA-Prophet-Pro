@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from bisect import bisect_left
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -296,6 +297,87 @@ def live_injury_frame(games: Any) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+class _SeverityIndex:
+    """One pass over the player log makes every pre-game PPG a binary search.
+
+    The old lookup copied and re-normalized the whole 147k-row log for each of
+    ~58k injury rows. Here names/teams/dates are normalized once, DNPs are
+    dropped once, and each player's games are stored as a sorted date list with
+    a prefix-sum of points. A query is O(log n) and reads the trailing window in
+    constant time.
+    """
+
+    def __init__(self, logs: pd.DataFrame) -> None:
+        self._series: dict[tuple[str, tuple[str, str]], tuple[list[date], list[float]]] = {}
+        self._names_by_last: dict[str, list[str]] = {}
+        if logs is None or logs.empty:
+            return
+
+        points = to_num_frame(logs["points"])
+        did_not_play = to_num_frame(logs["did_not_play"])
+        dates = pd.to_datetime(logs["date"], errors="coerce").dt.date
+        usable = dates.notna() & (did_not_play == 0)
+        if not bool(usable.any()):
+            return
+
+        subset = pd.DataFrame({
+            "date": dates[usable],
+            "game_id": logs.loc[usable, "game_id"].astype(str),
+            "name": logs.loc[usable, "player_name"].map(normalize_player_name),
+            "team_key": logs.loc[usable, "team"].map(_team_key),
+            "points": points[usable],
+        }).sort_values(["date", "game_id"], kind="mergesort")
+
+        for day, name, team_key, value in zip(
+            subset["date"], subset["name"], subset["team_key"], subset["points"]
+        ):
+            if not name:
+                continue
+            key = (name, team_key)
+            series = self._series.get(key)
+            if series is None:
+                series = ([], [0.0])
+                self._series[key] = series
+            series[0].append(day)
+            series[1].append(series[1][-1] + float(value))
+
+        for name in sorted({name for name, _ in self._series}):
+            words = name.split()
+            if words:
+                self._names_by_last.setdefault(words[-1], []).append(name)
+
+    @property
+    def ready(self) -> bool:
+        return bool(self._series)
+
+    def pregame_ppg(
+        self,
+        name: str,
+        team_key: tuple[str, str],
+        target: date,
+        window: int = PPG_WINDOW,
+        min_games: int = MIN_PRIOR_GAMES,
+    ) -> tuple[float, bool]:
+        series = self._series.get((name, team_key))
+        if series is None:
+            return 0.0, False
+        dates, prefix = series
+        count = bisect_left(dates, target)
+        if count < min_games:
+            return 0.0, False
+        start = max(0, count - window)
+        total = prefix[count] - prefix[start]
+        return round(total / (count - start), 3), True
+
+    def unique_name_for_last(self, name: str) -> str | None:
+        """Match the old fallback: only a unique surname is safe to reuse."""
+        words = name.split()
+        if not words:
+            return None
+        candidates = self._names_by_last.get(words[-1], [])
+        return candidates[0] if len(candidates) == 1 else None
+
+
 def attach_severity_columns(
     frame: pd.DataFrame,
     settings: Settings = SETTINGS,
@@ -303,12 +385,12 @@ def attach_severity_columns(
 ) -> pd.DataFrame:
     """Add real severity columns from injuries + strictly earlier player logs."""
     out = frame.copy()
-    for column in SEVERITY_COLUMNS:
-        out[column] = 0.0
+    values = {column: [0.0] * len(out) for column in SEVERITY_COLUMNS}
 
     inj = load_injury_history(settings) if injuries is None else injuries
-    logs = load_player_logs(settings)
-    if inj is None or inj.empty or logs.empty:
+    if inj is None or inj.empty:
+        for column in SEVERITY_COLUMNS:
+            out[column] = values[column]
         return out
 
     inj = inj.copy()
@@ -317,39 +399,42 @@ def attach_severity_columns(
     inj["status_bucket"] = inj["status_bucket"].fillna("").astype(str).str.lower()
     inj["player"] = inj["player"].fillna("").map(normalize_player_name)
 
-    logs = logs.copy()
-    logs["player_id"] = logs["player_id"].astype(str)
-    logs["player_name"] = logs["player_name"].map(normalize_player_name)
-    logs["did_not_play"] = to_num_frame(logs["did_not_play"])
+    index = _SeverityIndex(load_player_logs(settings))
+    if not index.ready:
+        for column in SEVERITY_COLUMNS:
+            out[column] = values[column]
+        return out
 
-    for game_id, group in inj.groupby("game_id"):
-        targets = out.index[out["espn_id"].astype(str) == game_id]
-        if len(targets) == 0:
+    positions_by_game: dict[str, list[int]] = {}
+    for position, game_id in enumerate(out["espn_id"].astype(str)):
+        positions_by_game.setdefault(game_id, []).append(position)
+
+    for game_id, group in inj.groupby("game_id", sort=False):
+        positions = positions_by_game.get(game_id)
+        if not positions:
             continue
-        target_date = _date_only(out.loc[targets[0], "date"])
+        anchor = out.iloc[positions[0]]
+        target_date = _date_only(anchor["date"])
         if target_date is None:
             continue
         for side in ("home", "away"):
             rows = group[group["team_side"] == side]
             if rows.empty:
                 continue
-            team_key = _team_key(out.loc[targets[0], f"{side}_team"])
+            team_key = _team_key(anchor[f"{side}_team"])
             missing = weighted = star = 0.0
-            known = 0
-            eligible = 0
+            known = eligible = 0
             for _, injury in rows.iterrows():
                 bucket = injury["status_bucket"]
                 name = injury["player"]
                 if bucket not in STATUS_WEIGHTS or not name:
                     continue
                 eligible += 1
-                ppg, found = pregame_ppg(logs, "", name, team_key, target_date)
+                ppg, found = index.pregame_ppg(name, team_key, target_date)
                 if not found:
-                    last = name.split()[-1:]
-                    candidates = sorted(logs["player_name"].unique())
-                    candidates = [c for c in candidates if c.split()[-1:] == last]
-                    if len(candidates) == 1:
-                        ppg, found = pregame_ppg(logs, "", candidates[0], team_key, target_date)
+                    candidate = index.unique_name_for_last(name)
+                    if candidate is not None:
+                        ppg, found = index.pregame_ppg(candidate, team_key, target_date)
                 if not found:
                     continue
                 weight = STATUS_WEIGHTS[bucket]
@@ -359,8 +444,12 @@ def attach_severity_columns(
                 if bucket == "out" and ppg >= STAR_PPG:
                     star = 1.0
             denominator = max(eligible, 1)
-            out.loc[targets, f"{side}_missing_ppg"] = round(missing, 3)
-            out.loc[targets, f"{side}_missing_ppg_weighted"] = round(weighted, 3)
-            out.loc[targets, f"{side}_star_out"] = star
-            out.loc[targets, f"{side}_ppg_known"] = round(known / denominator, 3)
+            for position in positions:
+                values[f"{side}_missing_ppg"][position] = round(missing, 3)
+                values[f"{side}_missing_ppg_weighted"][position] = round(weighted, 3)
+                values[f"{side}_star_out"][position] = star
+                values[f"{side}_ppg_known"][position] = round(known / denominator, 3)
+
+    for column in SEVERITY_COLUMNS:
+        out[column] = values[column]
     return out
