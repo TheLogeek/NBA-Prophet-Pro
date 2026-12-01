@@ -13,6 +13,7 @@ from nba_prophet.ui.components import (
     confidence_results_chart,
     game_card,
     ou_results_chart,
+    prediction_explanation,
     total_comparison_chart,
 )
 
@@ -118,6 +119,23 @@ def test_card_explains_missing_line_without_inventing_a_pick() -> None:
     assert "No published total" in card
     assert "no over/under call" in card.lower()
     assert "220.5" not in card
+
+
+def test_prediction_explanation_covers_score_winner_and_injuries() -> None:
+    text = prediction_explanation(make_prediction())
+    assert "Projected score" in text
+    assert "118.4" in text and "110.2" in text
+    assert "Projected total" in text and "228.6" in text
+    assert "OVER 220.5" in text
+    assert "Boston Celtics" in text and "64.0%" in text
+    assert "Jayson Tatum Out" in text
+    assert "not a validated betting edge" in text
+
+
+def test_prediction_explanation_handles_missing_line() -> None:
+    text = prediction_explanation(make_prediction(over_line=None))
+    assert "Over/Under call:** none" in text
+    assert "no pick is invented" in text
 
 
 def test_sort_options_are_predictable() -> None:

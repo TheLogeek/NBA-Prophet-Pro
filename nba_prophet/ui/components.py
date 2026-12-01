@@ -154,8 +154,84 @@ def game_card(prediction: Prediction, calibration: list[dict[str, Any]] | None =
     """
 
 
+def prediction_explanation(prediction: Prediction) -> str:
+    """Plain-language breakdown of what fed one prediction card.
+
+    This summarises the model's own numbers and the availability inputs it was
+    given. It is factual, not a post-hoc story, and it never claims an edge.
+    """
+    home = prediction.home_team
+    away = prediction.away_team
+    home_score = float(prediction.pred_home_score)
+    away_score = float(prediction.pred_away_score)
+    total = float(prediction.pred_total)
+    prob = float(prediction.home_win_prob)
+    winner = prediction.pred_winner
+    winner_prob = prob if winner == home else 1.0 - prob
+
+    parts = [
+        f"**Projected score:** {away} {fmt(away_score, 1)} — {home} {fmt(home_score, 1)}",
+        (
+            f"**Projected total:** {fmt(total, 1)} "
+            f"(direct model {fmt(prediction.pred_total_direct, 1)}, "
+            f"sum of the two scores {fmt(prediction.pred_total_sum, 1)}; "
+            f"agreement {float(prediction.agreement):.0%})."
+        ),
+    ]
+
+    edge = prediction.line_edge
+    if prediction.over_line is not None and prediction.over_under and edge is not None:
+        direction = "above" if edge > 0 else "below" if edge < 0 else "level with"
+        parts.append(
+            f"**Over/Under call:** {prediction.over_under} {fmt(prediction.over_line, 1)} — "
+            f"our total is {fmt(abs(edge), 1)} points {direction} the line."
+        )
+        if prediction.typical_error > 0:
+            if abs(edge) <= prediction.typical_error:
+                parts.append(
+                    f"The gap is inside the model's typical miss "
+                    f"(±{fmt(prediction.typical_error, 1)}), so treat this as a lean "
+                    "rather than a strong signal."
+                )
+            else:
+                parts.append(
+                    f"The gap is larger than the model's typical miss "
+                    f"(±{fmt(prediction.typical_error, 1)}), but that alone does not "
+                    "make it a validated edge."
+                )
+    else:
+        parts.append(
+            "**Over/Under call:** none — no real total was available, so no pick "
+            "is invented."
+        )
+
+    parts.append(
+        f"**Projected winner:** {winner} at {winner_prob:.1%} "
+        f"({prediction.pick_strength.lower()})."
+    )
+
+    notes = (prediction.injury_notes or "").strip()
+    if notes:
+        parts.append(
+            f"**Availability inputs (learned features, not a fixed penalty):** {notes}"
+        )
+    else:
+        parts.append(
+            "**Availability inputs:** no key injuries were listed in the feed for "
+            "this game."
+        )
+
+    parts.append(
+        "**What this is:** a statistical forecast from recent form, schedule and "
+        "player availability — not a guarantee, and not a validated betting edge."
+    )
+    return "\n\n".join(parts)
+
+
 def render_prediction(prediction: Prediction, calibration: list[dict[str, Any]] | None = None) -> None:
     st.markdown(game_card(prediction, calibration), unsafe_allow_html=True)
+    with st.expander(f"Why this prediction? — {prediction.away_team} @ {prediction.home_team}"):
+        st.markdown(prediction_explanation(prediction))
 
 
 def importance_chart(rows: list[dict[str, Any]], limit: int = 20) -> go.Figure | None:
