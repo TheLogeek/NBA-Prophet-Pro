@@ -61,6 +61,11 @@ class OddsClient:
         session.mount("https://", HTTPAdapter(max_retries=retry))
         return session
 
+    def _redact(self, text: str) -> str:
+        """Never let the API key leak through a request/exception message."""
+        key = self.settings.odds_api_key
+        return text.replace(key, "***") if key else text
+
     @property
     def enabled(self) -> bool:
         return self.settings.odds_enabled
@@ -85,7 +90,11 @@ class OddsClient:
             response.raise_for_status()
             payload = response.json()
         except (requests.RequestException, ValueError) as exc:
-            raise OddsUnavailable(f"Odds API request failed: {exc}") from exc
+            # requests embeds the full URL (including apiKey) in its message;
+            # redact it and drop the chained exception so it cannot leak.
+            raise OddsUnavailable(
+                f"Odds API request failed: {self._redact(str(exc))}"
+            ) from None
         if not isinstance(payload, list):
             raise OddsUnavailable(f"Unexpected Odds API payload: {type(payload).__name__}")
 

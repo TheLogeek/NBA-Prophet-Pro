@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 
+import pytest
+import requests
+
+from nba_prophet.config import Settings
 from nba_prophet.domain import Game
-from nba_prophet.odds import OddsClient, OddsQuote
+from nba_prophet.odds import OddsClient, OddsQuote, OddsUnavailable
 from nba_prophet.teams import Team
 
 HOME = Team("5", "Cleveland Cavaliers", "CLE")
@@ -68,3 +72,21 @@ def test_apply_leaves_fully_priced_game_untouched() -> None:
     assert client.apply([game], DAY) == 0
     assert game.over_price == -105.0
     assert game.under_price == -115.0
+
+
+class RaisingSession:
+    def __init__(self) -> None:
+        self.headers: dict[str, str] = {}
+
+    def get(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        raise requests.exceptions.ReadTimeout("boom for apiKey=SECRET_TEST_KEY")
+
+
+def test_fetch_error_never_leaks_api_key() -> None:
+    settings = Settings(odds_api_key="SECRET_TEST_KEY")
+    client = OddsClient(settings=settings, session=RaisingSession())  # type: ignore[arg-type]
+    with pytest.raises(OddsUnavailable) as excinfo:
+        client.fetch(DAY)
+    message = str(excinfo.value)
+    assert "SECRET_TEST_KEY" not in message
+    assert "***" in message
