@@ -11,6 +11,8 @@ from datetime import date, datetime, time, timezone
 from typing import Any
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from .config import Settings, SETTINGS
 from .logging_setup import get_logger
@@ -36,8 +38,28 @@ class OddsQuote:
 class OddsClient:
     def __init__(self, settings: Settings = SETTINGS, session: requests.Session | None = None) -> None:
         self.settings = settings
-        self.session = session or requests.Session()
+        self.session = session or self._build_session()
         self.session.headers.update({"User-Agent": "NBA-Prophet-Pro/2.0"})
+
+    def _build_session(self) -> requests.Session:
+        """Retry read timeouts and transient 5xx, mirroring the ESPN client.
+
+        A single slow response used to drop every game's price for the day.
+        """
+        session = requests.Session()
+        retry = Retry(
+            total=self.settings.http_retries,
+            connect=self.settings.http_retries,
+            read=self.settings.http_retries,
+            status=self.settings.http_retries,
+            backoff_factor=self.settings.http_backoff,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset({"GET"}),
+            respect_retry_after_header=True,
+            raise_on_status=False,
+        )
+        session.mount("https://", HTTPAdapter(max_retries=retry))
+        return session
 
     @property
     def enabled(self) -> bool:
@@ -100,7 +122,7 @@ class OddsClient:
         return quotes
 
     def apply(self, games: list[Any], day: date) -> int:
-        """Fill missing lines on Game objects. Returns number of games enriched."""
+        """Fill missing line/prices on Game objects. Returns games enriched."""
         try:
             quotes = self.fetch(day)
         except OddsUnavailable as exc:
@@ -108,12 +130,29 @@ class OddsClient:
             return 0
         updated = 0
         for game in games:
-            if game.over_line is not None:
+            # ESPN usually supplies the total but not the juice, so a game can
+            # have a line with no price. Only skip when all three are present.
+            if (
+                game.over_line is not None
+                and game.over_price is not None
+                and game.under_price is not None
+            ):
                 continue
             quote = quotes.get((game.home.name, game.away.name))
-            if quote:
-                game.over_line = quote.line
-                game.over_price = quote.over_price
-                game.under_price = quote.under_price
-                updated += 1
+            if not quote:
+                continue
+            # Never graft a price onto a materially different line.
+            if game.over_line is not None and abs(game.over_line - quote.line) > 1.0:
+                log.info(
+                    "Price fill skipped for %s @ %s: line %.1f vs quote %.1f",
+                    game.away.name,
+                    game.home.name,
+                    game.over_line,
+                    quote.line,
+                )
+                continue
+            game.over_line = quote.line
+            game.over_price = quote.over_price
+            game.under_price = quote.under_price
+            updated += 1
         return updated

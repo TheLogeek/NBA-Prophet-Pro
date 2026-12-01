@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+
+from nba_prophet.domain import Game
+from nba_prophet.odds import OddsClient, OddsQuote
+from nba_prophet.teams import Team
+
+HOME = Team("5", "Cleveland Cavaliers", "CLE")
+AWAY = Team("11", "Indiana Pacers", "IND")
+DAY = date(2026, 12, 1)
+
+
+class DummySession:
+    def __init__(self) -> None:
+        self.headers: dict[str, str] = {}
+
+
+def _quote(line: float = 237.5, over: float = -110.0, under: float = -108.0) -> OddsQuote:
+    return OddsQuote(
+        line=line,
+        over_price=over,
+        under_price=under,
+        bookmaker="DraftKings",
+        captured_at=datetime.now(timezone.utc),
+    )
+
+
+def _client(quote: OddsQuote) -> OddsClient:
+    client = OddsClient(session=DummySession())  # type: ignore[arg-type]
+    client.fetch = lambda day: {(HOME.name, AWAY.name): quote}  # type: ignore[assignment]
+    return client
+
+
+def _game(**kwargs) -> Game:
+    return Game(game_id="401910068", date=DAY, home=HOME, away=AWAY, **kwargs)
+
+
+def test_apply_fills_prices_when_espn_only_gave_a_line() -> None:
+    # The reported bug: ESPN sets over_line but no over/under price, so the
+    # old guard skipped enrichment and prices stayed empty forever.
+    client = _client(_quote())
+    game = _game(over_line=237.5)
+    assert client.apply([game], DAY) == 1
+    assert game.over_line == 237.5
+    assert game.over_price == -110.0
+    assert game.under_price == -108.0
+
+
+def test_apply_sets_missing_line_and_prices() -> None:
+    client = _client(_quote())
+    game = _game()
+    assert client.apply([game], DAY) == 1
+    assert game.over_line == 237.5
+    assert game.under_price == -108.0
+
+
+def test_apply_skips_price_on_mismatched_line() -> None:
+    client = _client(_quote(line=230.0))
+    game = _game(over_line=237.5)
+    assert client.apply([game], DAY) == 0
+    assert game.over_price is None
+
+
+def test_apply_leaves_fully_priced_game_untouched() -> None:
+    client = _client(_quote())
+    game = _game(over_line=237.5, over_price=-105.0, under_price=-115.0)
+    assert client.apply([game], DAY) == 0
+    assert game.over_price == -105.0
+    assert game.under_price == -115.0
