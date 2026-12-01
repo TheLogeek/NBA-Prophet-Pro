@@ -29,8 +29,6 @@ from .utils import file_hash, to_num
 log = get_logger("services")
 Progress = Callable[[str], None]
 
-INJURY_WEIGHTS = {"out": 1.2, "key_out": 2.5, "doubtful": 0.5, "questionable": 0.2}
-
 
 @dataclass
 class SyncResult:
@@ -379,12 +377,14 @@ class AppService:
         # Typical historical miss gives users an honest, plain-language range.
         typical_error = to_num((self.bundle.metrics.get("total") or {}).get("mae"), 0.0)
         predictions: list[Prediction] = []
+        # Injuries are model inputs (counts + real severity features). The model
+        # is the only place injury impact is estimated; no post-hoc adjustment
+        # is applied here, because a hard-coded constant cannot represent which
+        # players are out or how a team replaces them.
         for i, game in enumerate(games):
-            home_adj = _injury_adjustment(game.injuries_home)
-            away_adj = _injury_adjustment(game.injuries_away)
-            home_score = float(output["home"][i] + home_adj)
-            away_score = float(output["away"][i] + away_adj)
-            direct = float(output["pred_total_direct"][i]) + home_adj + away_adj
+            home_score = float(output["home"][i])
+            away_score = float(output["away"][i])
+            direct = float(output["pred_total_direct"][i])
             summed = home_score + away_score
             weight = self.bundle.targets["total"].direct_weight
             total = weight * direct + (1.0 - weight) * summed
@@ -414,8 +414,6 @@ class AppService:
                     under_price=game.under_price,
                     start_utc=game.start_utc,
                     game_time=_display_time(game.start_utc, self.settings),
-                    injury_adj_home=round(home_adj, 2),
-                    injury_adj_away=round(away_adj, 2),
                     injury_notes=notes,
                     model_version=self.bundle.version,
                     prediction_timestamp=now,
@@ -682,22 +680,6 @@ class AppService:
             self._fail(report, str(exc))
             log.error("Cache clear failed: %s", exc)
             raise
-
-
-def _injury_adjustment(injuries: list[Any]) -> float:
-    counts = {"out": 0, "key_out": 0, "doubtful": 0, "questionable": 0}
-    for injury in injuries:
-        status = injury.status.lower()
-        if status.startswith("out"):
-            counts["out"] += 1
-            if injury.is_key:
-                counts["key_out"] += 1
-        elif status.startswith("doubt"):
-            counts["doubtful"] += 1
-        elif status.startswith("quest"):
-            counts["questionable"] += 1
-    impact = sum(counts[key] * weight for key, weight in INJURY_WEIGHTS.items())
-    return max(-6.0, -round(impact, 2))
 
 
 def _display_time(value: datetime | None, settings: Settings) -> str:

@@ -5,8 +5,6 @@ import pandas as pd
 
 from nba_prophet.data import validate_historical_frame
 from nba_prophet.evaluation import resolve_predictions, summarize
-from nba_prophet.services import _injury_adjustment
-from nba_prophet.domain import Injury
 
 
 def prediction_frame() -> pd.DataFrame:
@@ -67,8 +65,3 @@ def test_roi_uses_american_odds_per_100_staked() -> None:
     # A +150 win returns 150 profit; a loss costs 100.
     assert abs(roi(150.0, [1.0, 0.0]) - 25.0) < 1e-6
 
-
-def test_injury_adjustment_is_bounded_and_negative() -> None:
-    many = [Injury(team_id="1", player=f"P{i}", status="Out", is_key=True) for i in range(12)]
-    assert -6.0 <= _injury_adjustment(many) <= 0.0
-    assert _injury_adjustment([]) == 0.0

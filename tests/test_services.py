@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
+from datetime import date
 from types import SimpleNamespace
 
 import pandas as pd
@@ -60,6 +61,57 @@ def test_train_reports_progress_to_console(tmp_path, monkeypatch, capsys) -> Non
     assert "TRAIN: Loaded 1 historical game(s)" in output
     assert "50% Training models 1/2" in output
     assert "TRAIN: Training complete - model v-test (" in output
+
+
+def test_predictions_use_model_scores_without_injury_adjustment(tmp_path, monkeypatch) -> None:
+    settings = replace(SETTINGS, cache_dir=tmp_path / "cache", model_dir=tmp_path / "models", log_dir=tmp_path / "logs")
+    service = AppService(settings)
+    model_output = {
+        "home": [110.0], "away": [100.0], "pred_total_direct": [215.0],
+        "ht_home": [55.0], "ht_away": [50.0], "pred_ht_total": [105.0],
+        "home_win_prob": [0.6], "agreement": [0.7],
+    }
+    service.bundle = SimpleNamespace(
+        predict_features=lambda X: model_output,
+        metrics={"total": {"mae": 15.0}},
+        version="test-model",
+        targets={"total": SimpleNamespace(direct_weight=0.5)},
+    )
+    monkeypatch.setattr(service.repo, "load_historical", lambda: pd.DataFrame({"date": ["2020-01-01"]}))
+    monkeypatch.setattr(service.features, "build", lambda *args, **kwargs: pd.DataFrame({"feature": [1.0]}))
+    monkeypatch.setattr(services_module, "attach_severity_columns", lambda frame, *args, **kwargs: frame)
+    monkeypatch.setattr(services_module, "live_injury_frame", lambda games: pd.DataFrame())
+    monkeypatch.setattr(service.repo, "save_predictions", lambda rows: None)
+    monkeypatch.setattr(service.repo, "save_status", lambda **kwargs: None)
+
+    def team(name: str) -> SimpleNamespace:
+        return SimpleNamespace(name=name, abbreviation=name[:3])
+
+    star = SimpleNamespace(status="Out", label="Star Player", is_key=True)
+    game = SimpleNamespace(
+        date=date(2026, 1, 2),
+        home=team("Boston Celtics"),
+        away=team("Los Angeles Lakers"),
+        game_id="1",
+        season=2026,
+        injuries_home=[star],
+        injuries_away=[star],
+        injury_row=lambda: {},
+        market_row=lambda: {},
+        over_line=None,
+        over_price=None,
+        under_price=None,
+        start_utc=None,
+    )
+
+    prediction = service.generate_predictions([game], day=game.date)[0]
+
+    # Injuries are model inputs only; the old -6 cap must not touch the output.
+    assert prediction.injury_adj_home == 0.0
+    assert prediction.injury_adj_away == 0.0
+    assert prediction.pred_home_score == 110.0
+    assert prediction.pred_away_score == 100.0
+    assert prediction.pred_total == 212.5  # 0.5 * 215 direct + 0.5 * 210 summed
 
 
 def test_backtest_reports_to_console(tmp_path, monkeypatch, capsys) -> None:
