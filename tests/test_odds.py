@@ -51,6 +51,16 @@ def test_apply_fills_prices_when_espn_only_gave_a_line() -> None:
     assert game.under_price == -108.0
 
 
+def test_apply_fills_prices_when_espn_reports_nan_juice() -> None:
+    # Real ESPN payloads omit juice; the parser stores that as NaN. NaN is not
+    # None, so the old guard treated it as present and skipped enrichment.
+    client = _client(_quote())
+    game = _game(over_line=237.5, over_price=float("nan"), under_price=float("nan"))
+    assert client.apply([game], DAY) == 1
+    assert game.over_price == -110.0
+    assert game.under_price == -108.0
+
+
 def test_apply_sets_missing_line_and_prices() -> None:
     client = _client(_quote())
     game = _game()

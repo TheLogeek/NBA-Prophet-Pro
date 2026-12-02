@@ -19,7 +19,7 @@ from .config import Settings, SETTINGS
 from .domain import Game, Injury
 from .logging_setup import get_logger
 from .teams import team_from_dict
-from .utils import parse_date, to_num
+from .utils import is_finite, parse_date, to_num
 
 log = get_logger("espn")
 
@@ -118,6 +118,8 @@ class ESPNClient:
 
         odds = (comp.get("odds") or [None])[0] or {}
         over_line = to_num(odds.get("overUnder") or (odds.get("total") or {}).get("alternateDisplayValue"))
+        over_price = to_num(odds.get("overOdds"))
+        under_price = to_num(odds.get("underOdds"))
 
         return Game(
             game_id=str(event.get("id", "")),
@@ -133,8 +135,8 @@ class ESPNClient:
             neutral_site=bool(comp.get("neutralSite")),
             national_tv=bool(comp.get("broadcasts") or comp.get("broadcast")),
             over_line=over_line if over_line > 0 else None,
-            over_price=to_num(odds.get("overOdds")),
-            under_price=to_num(odds.get("underOdds")),
+            over_price=over_price if is_finite(over_price) else None,
+            under_price=under_price if is_finite(under_price) else None,
         )
 
     # ---------------------------------------------------------------------- summary

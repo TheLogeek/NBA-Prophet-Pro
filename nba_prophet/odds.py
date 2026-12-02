@@ -17,7 +17,7 @@ from urllib3.util.retry import Retry
 from .config import Settings, SETTINGS
 from .logging_setup import get_logger
 from .teams import resolve_team
-from .utils import to_num
+from .utils import is_finite, to_num
 
 log = get_logger("odds")
 
@@ -141,17 +141,20 @@ class OddsClient:
         for game in games:
             # ESPN usually supplies the total but not the juice, so a game can
             # have a line with no price. Only skip when all three are present.
+            # Use is_finite rather than "is not None": ESPN's parser stores a
+            # missing price as NaN, and NaN is not None, which made this guard
+            # silently skip every game and leave the saved juice blank.
             if (
-                game.over_line is not None
-                and game.over_price is not None
-                and game.under_price is not None
+                is_finite(game.over_line)
+                and is_finite(game.over_price)
+                and is_finite(game.under_price)
             ):
                 continue
             quote = quotes.get((game.home.name, game.away.name))
             if not quote:
                 continue
             # Never graft a price onto a materially different line.
-            if game.over_line is not None and abs(game.over_line - quote.line) > 1.0:
+            if is_finite(game.over_line) and abs(game.over_line - quote.line) > 1.0:
                 log.info(
                     "Price fill skipped for %s @ %s: line %.1f vs quote %.1f",
                     game.away.name,
