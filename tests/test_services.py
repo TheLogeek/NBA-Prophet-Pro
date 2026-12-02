@@ -125,6 +125,33 @@ def test_predictions_use_model_scores_without_injury_adjustment(tmp_path, monkey
     assert row["home_inj_notes"] == "BOS: Star Player Out"
 
 
+def test_injury_row_counts_live_statuses_by_trained_bucket() -> None:
+    from nba_prophet.domain import Game, Injury
+    from nba_prophet.teams import resolve_team
+
+    home = resolve_team("Boston Celtics")
+    away = resolve_team("Los Angeles Lakers")
+    assert home and away
+    game = Game(
+        game_id="1",
+        date=date(2026, 1, 2),
+        home=home,
+        away=away,
+        injuries_home=[
+            Injury(team_id=home.id, player="Day To Day", status="Day-To-Day"),
+            Injury(team_id=home.id, player="Out Star", status="Out", is_key=True),
+        ],
+        injuries_away=[Injury(team_id=away.id, player="Suspended", status="Suspension")],
+    )
+
+    row = game.injury_row()
+    assert row["home_inj_questionable"] == 1  # Day-To-Day maps to questionable
+    assert row["home_inj_out"] == 1
+    assert row["home_inj_key_out"] == 1
+    assert row["away_inj_out"] == 1  # Suspension maps to out
+    assert row["away_inj_questionable"] == 0
+
+
 def test_backtest_reports_to_console(tmp_path, monkeypatch, capsys) -> None:
     settings = replace(SETTINGS, cache_dir=tmp_path / "cache", model_dir=tmp_path / "models", log_dir=tmp_path / "logs")
     service = AppService(settings)

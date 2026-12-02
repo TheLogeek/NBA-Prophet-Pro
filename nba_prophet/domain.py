@@ -108,19 +108,25 @@ class Game:
         }
 
     def injury_row(self) -> dict[str, Any]:
+        # Count by the same buckets used to build the training labels. The live
+        # feed emits "Day-To-Day" (and occasionally "Suspension"), which must map
+        # to questionable/out instead of being silently counted as zero.
+        from .player_logs import status_bucket
+
         def summary(injuries: list[Injury]) -> dict[str, Any]:
-            counts = {label: 0 for label in ("Out", "Doubtful", "Questionable")}
+            counts = {label: 0 for label in ("out", "doubtful", "questionable")}
             for injury in injuries:
-                for label in counts:
-                    if injury.status.lower().startswith(label.lower()):
-                        counts[label] += 1
-                        break
+                bucket = status_bucket(injury.status)
+                if bucket in counts:
+                    counts[bucket] += 1
             notes = "; ".join(i.label for i in injuries[:6])
             return {
-                "inj_out": counts["Out"],
-                "inj_doubtful": counts["Doubtful"],
-                "inj_questionable": counts["Questionable"],
-                "inj_key_out": sum(1 for i in injuries if i.is_key and i.status.lower().startswith("out")),
+                "inj_out": counts["out"],
+                "inj_doubtful": counts["doubtful"],
+                "inj_questionable": counts["questionable"],
+                "inj_key_out": sum(
+                    1 for i in injuries if i.is_key and status_bucket(i.status) == "out"
+                ),
                 "inj_notes": notes,
             }
 
