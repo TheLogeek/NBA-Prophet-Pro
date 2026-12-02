@@ -24,7 +24,7 @@ from .logging_setup import configure_logging, get_logger
 from .modeling import ModelBundle, ModelTrainer, load_bundle, save_bundle
 from .odds import OddsClient
 from .player_logs import attach_severity_columns, backfill_player_logs, live_injury_frame
-from .utils import file_hash, to_num
+from .utils import file_hash, to_int, to_num
 
 log = get_logger("services")
 Progress = Callable[[str], None]
@@ -392,6 +392,9 @@ class AppService:
                 [f"{game.home.abbreviation}: {i.label}" for i in game.injuries_home if i.status.lower().startswith(("out", "doubt", "quest"))][:3]
                 + [f"{game.away.abbreviation}: {i.label}" for i in game.injuries_away if i.status.lower().startswith(("out", "doubt", "quest"))][:3]
             )
+            # Persist the same structured injury counts the model consumed, so
+            # the saved history stays auditable instead of leaving them blank.
+            injury = game.injury_row()
             predictions.append(
                 Prediction(
                     game_id=game.game_id,
@@ -414,6 +417,7 @@ class AppService:
                     under_price=game.under_price,
                     start_utc=game.start_utc,
                     game_time=_display_time(game.start_utc, self.settings),
+                    **injury,
                     injury_notes=notes,
                     model_version=self.bundle.version,
                     prediction_timestamp=now,
@@ -722,6 +726,16 @@ def _prediction_from_row(row: pd.Series) -> Prediction:
         under_price=to_num(row.get("under_price")) if pd.notna(row.get("under_price")) else None,
         start_utc=start_dt,
         game_time=str(row.get("game_time") or ""),
+        home_inj_out=to_int(row.get("home_inj_out")),
+        home_inj_doubtful=to_int(row.get("home_inj_doubtful")),
+        home_inj_questionable=to_int(row.get("home_inj_questionable")),
+        home_inj_key_out=to_int(row.get("home_inj_key_out")),
+        home_inj_notes=str(row.get("home_inj_notes") or ""),
+        away_inj_out=to_int(row.get("away_inj_out")),
+        away_inj_doubtful=to_int(row.get("away_inj_doubtful")),
+        away_inj_questionable=to_int(row.get("away_inj_questionable")),
+        away_inj_key_out=to_int(row.get("away_inj_key_out")),
+        away_inj_notes=str(row.get("away_inj_notes") or ""),
         injury_adj_home=to_num(row.get("injury_adj_home")),
         injury_adj_away=to_num(row.get("injury_adj_away")),
         injury_notes=str(row.get("injury_notes") or ""),

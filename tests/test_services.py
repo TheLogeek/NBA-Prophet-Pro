@@ -96,7 +96,12 @@ def test_predictions_use_model_scores_without_injury_adjustment(tmp_path, monkey
         season=2026,
         injuries_home=[star],
         injuries_away=[star],
-        injury_row=lambda: {},
+        injury_row=lambda: {
+            "home_inj_out": 2, "home_inj_doubtful": 0, "home_inj_questionable": 1,
+            "home_inj_key_out": 1, "home_inj_notes": "BOS: Star Player Out",
+            "away_inj_out": 1, "away_inj_doubtful": 0, "away_inj_questionable": 0,
+            "away_inj_key_out": 0, "away_inj_notes": "LAL: Role Player Out",
+        },
         market_row=lambda: {},
         over_line=None,
         over_price=None,
@@ -112,6 +117,12 @@ def test_predictions_use_model_scores_without_injury_adjustment(tmp_path, monkey
     assert prediction.pred_home_score == 110.0
     assert prediction.pred_away_score == 100.0
     assert prediction.pred_total == 212.5  # 0.5 * 215 direct + 0.5 * 210 summed
+    # The saved row must keep the same structured injury inputs the model saw.
+    row = prediction.to_row()
+    assert row["home_inj_out"] == 2
+    assert row["home_inj_questionable"] == 1
+    assert row["away_inj_out"] == 1
+    assert row["home_inj_notes"] == "BOS: Star Player Out"
 
 
 def test_backtest_reports_to_console(tmp_path, monkeypatch, capsys) -> None:

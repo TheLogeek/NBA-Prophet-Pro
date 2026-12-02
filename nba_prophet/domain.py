@@ -189,6 +189,16 @@ class Prediction:
     under_price: float | None = None
     start_utc: datetime | None = None
     game_time: str = ""
+    home_inj_out: int = 0
+    home_inj_doubtful: int = 0
+    home_inj_questionable: int = 0
+    home_inj_key_out: int = 0
+    home_inj_notes: str = ""
+    away_inj_out: int = 0
+    away_inj_doubtful: int = 0
+    away_inj_questionable: int = 0
+    away_inj_key_out: int = 0
+    away_inj_notes: str = ""
     injury_adj_home: float = 0.0
     injury_adj_away: float = 0.0
     injury_notes: str = ""
